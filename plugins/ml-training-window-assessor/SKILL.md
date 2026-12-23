@@ -114,7 +114,7 @@ For each output, compute:
 | Label volume in extension period | - | K | new data |
 
 The most compelling argument is usually **complete seasonal cycles gained** — going from
-0 to 1 complete Summer cycle is more valuable than going from 5 to 6 months of Spring data.
+0 to 1 complete annual cycle for one output is more valuable than one more month for another.
 
 ### Step 5: Drift-Aware Feature Validation in Extension Period
 

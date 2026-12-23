@@ -43,7 +43,7 @@
       "should_trigger": true
     },
     {
-      "prompt": "the summer term output has barely any training data compared to spring due to lookforward",
+      "prompt": "the cancellation output has barely any training data compared to the upgrade output due to lookforward",
       "should_trigger": true
     },
     {
@@ -133,8 +133,8 @@
         },
         {
           "type": "pattern",
-          "value": "Summer.*shorter|Summer.*less|Summer.*fewest",
-          "description": "Identifies Summer as having the shortest effective window"
+          "value": "cancel.*shorter|cancel.*less|cancel.*fewest",
+          "description": "Identifies the cancellation output as having the shortest effective window"
         }
       ]
     },
