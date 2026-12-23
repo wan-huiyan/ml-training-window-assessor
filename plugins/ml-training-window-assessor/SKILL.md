@@ -65,7 +65,7 @@ pass the longest value, or compute a label end date per row and apply the same r
 Run the script that ships with this skill rather than doing the date arithmetic by hand:
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/valid_months.py \
+python3 "${CLAUDE_SKILL_DIR}/scripts/valid_months.py" \
   --start 2025-01-01 --extended-start 2023-01-01 \
   --labels-from 2023-01-01 --data-through 2025-12-31 \
   --output upgrade=90 --output renew=180 --output cancel=270
