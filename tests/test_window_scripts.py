@@ -47,6 +47,8 @@ class ValidMonthsTest(unittest.TestCase):
             "no outputs": base,
             "zero days": [*base, "--output", "x=0"],
             "no days": [*base, "--output", "x"],
+            "days out of range": [*base, "--output", "x=99999999999"],
+            "name that breaks the table": [*base, "--output", "a|b=30"],
             "same name twice": [*base, "--output", "x=1", "--output", "x=2"],
             "labels after cut-off": ["--start", "2025-01-01", "--labels-from", "2026-01-01",
                                      "--data-through", "2025-12-31", "--output", "x=1"],
@@ -78,6 +80,15 @@ class PsiTest(unittest.TestCase):
         self.assertAlmostEqual(psi([1, 2, None], [1, 2, float("nan")]), 0.0)
         with self.assertRaises(ValueError):
             psi([None], [1])
+
+    def test_nan_from_a_32_bit_column_is_ignored(self):
+        class Float32NaN:  # like numpy.float32("nan"): not a Python float, not equal to itself
+            __hash__ = object.__hash__
+
+            def __eq__(self, other):
+                return False
+
+        self.assertAlmostEqual(psi([1, 2], [1, 2, Float32NaN()]), 0.0)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from statistics import quantiles
 
 
 def _clean(values):
-    return [v for v in values if v is not None and not (isinstance(v, float) and math.isnan(v))]
+    return [v for v in values if v is not None and v == v]  # NaN is not equal to itself
 
 
 def psi(expected, actual, bins=10):

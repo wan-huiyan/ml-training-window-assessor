@@ -38,6 +38,10 @@ def parse_output(text):
     name, _, days = text.partition("=")
     if not name or not days.isdigit() or int(days) <= 0:
         raise argparse.ArgumentTypeError(f"expected name=days with days above 0, got {text!r}")
+    if "|" in name:
+        raise argparse.ArgumentTypeError("an output name cannot contain | (it would break the table)")
+    if int(days) > 36500:
+        raise argparse.ArgumentTypeError(f"{days} days is more than 100 years")
     return name, int(days)
 
 
