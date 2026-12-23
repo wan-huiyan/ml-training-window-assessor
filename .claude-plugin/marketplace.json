@@ -9,8 +9,8 @@
     {
       "name": "ml-training-window-assessor",
       "source": "./plugins/ml-training-window-assessor",
-      "description": "Drift-aware training window extension assessment for production ML pipelines.",
-      "version": "2.1.0"
+      "description": "Work out how many usable training months each model output has, and whether older data can safely be added. Retired: now part of wan-huiyan/ml-feature-evaluator.",
+      "version": "3.1.0"
     }
   ]
 }
