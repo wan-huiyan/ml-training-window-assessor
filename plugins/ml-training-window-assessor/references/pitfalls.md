@@ -18,7 +18,7 @@ has nothing to work with — there are no NaN values left.
 **The fix:** Gate `.fillna(0)` on the data source's availability date:
 
 ```python
-has_tracking = df['target_date'] >= pd.Timestamp('2025-02-23')  # CDP start
+has_tracking = df['target_date'] >= pd.Timestamp('2025-01-01')  # tracking start
 behavioral_cols = [c for c in df.columns if c.startswith(('session_start_', 'page_view_', ...))]
 
 for col in behavioral_cols:
@@ -26,7 +26,7 @@ for col in behavioral_cols:
     # Pre-tracking rows: leave as NaN → XGBoost handles natively
 
 # Sentinel features also need gating:
-df.loc[has_tracking, 'days_since_deposit'] = df.loc[has_tracking, 'days_since_deposit'].fillna(999)
+df.loc[has_tracking, 'days_since_purchase'] = df.loc[has_tracking, 'days_since_purchase'].fillna(999)
 # Pre-tracking rows: leave as NaN (not sentinel)
 ```
 
@@ -125,7 +125,7 @@ predictions with no error.
 imported by all scripts:
 
 ```python
-def gate_fillna_behavioral(df, tracking_start='2025-02-23'):
+def gate_fillna_behavioral(df, tracking_start='2025-01-01'):
     """Fill behavioral NaN with 0 only for rows where tracking existed."""
     has_tracking = df['target_date'] >= pd.Timestamp(tracking_start)
     behavioral_cols = [c for c in df.columns if any(

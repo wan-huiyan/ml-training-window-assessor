@@ -2,16 +2,15 @@
 
 ## Population Stability Index (PSI)
 
+Use `scripts/psi.py`. The bins come from the current (reference) period only, with open ends.
+Do not bin each sample over its own range: two samples that differ only by a shift then score 0.
+
 ```python
-def compute_psi(expected, actual, bins=10):
-    """PSI between two distributions. Lower = more stable."""
-    expected_pct = np.histogram(expected, bins=bins)[0] / len(expected)
-    actual_pct = np.histogram(actual, bins=bins)[0] / len(actual)
-    # Avoid division by zero
-    expected_pct = np.clip(expected_pct, 0.001, None)
-    actual_pct = np.clip(actual_pct, 0.001, None)
-    psi = np.sum((actual_pct - expected_pct) * np.log(actual_pct / expected_pct))
-    return psi
+import sys; sys.path.insert(0, "<skill folder>/scripts")
+from psi import psi
+
+for feature in features:
+    print(feature, psi(current[feature], extension[feature]))
 ```
 
 **PSI thresholds (industry standard):**
@@ -119,7 +118,7 @@ Run purged walk-forward CV twice:
 1. **Current window only** — baseline per-output AUC
 2. **Extended window** — measure impact of older data
 
-If extended window shows AUC degradation > 0.01 on recent test folds, apply bang-bang heuristic.
+If the extended window shows AUC degradation > 0.01 on recent test folds, do not extend.
 
 ## Post-Extension Monitoring
 
@@ -157,6 +156,5 @@ data that wasn't available at prediction time, you have leakage.
 | [Temporian](https://github.com/google/temporian) | Temporal safety / leakage prevention in feature engineering | 710 |
 | [MLFinLab](https://github.com/hudson-and-thames/mlfinlab) | De Prado's CPCV, triple barrier labeling | 4,613 |
 | [Frouros](https://github.com/IFCA-Advanced-Computing/frouros) | 28 drift detection algorithms (PSI, KS, Chi-squared) | 252 |
-| [arXiv:2512.12816](https://arxiv.org/abs/2512.12816) | Bang-bang optimality for training window under concept drift | — |
 | Chen & Guestrin (2016) | XGBoost sparsity-aware split finding (Algorithm 2) | — |
 | De Prado (2018) | Purged CV theory, temporal leakage in finance ML | — |
