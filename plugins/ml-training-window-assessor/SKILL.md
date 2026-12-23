@@ -1,29 +1,16 @@
 ---
 name: ml-training-window-assessor
-description: |
-  Assess whether a training window can be extended by adding a new data source (e.g., CRM-only
-  features to bypass behavioral data limitations). Use when: (1) the user asks "can we train on
-  more data?", "how far back can we go?", "can we extend the training window?", or "our model
-  only has N months of data", (2) a multi-output model has different effective training windows
-  per output due to dynamic lookforward, (3) you need to determine whether labels or features
-  are the binding constraint for historical data availability, (4) the user mentions seasonal
-  patterns with insufficient training cycles, (5) the user says "extend the training window",
-  "not enough historical data", "how many complete seasonal cycles?", "which data source is
-  the bottleneck for training history?", (6) someone asks about training on pre-launch data
-  by dropping behavioral features, (7) the user mentions lookforward windows eating into
-  effective training months, (8) the user wants to include older records or historical data
-  by adding a new data source, (9) "barely any training data" or one output has much less
-  data than others, (10) "should we add older data from before the tracking pixel was
-  installed?", "include data from before [system] was set up".
-  Do NOT use for: questions about individual column evaluation or "should we add feature X?"
-  — use ml-feature-evaluator instead for that.
-  Covers: per-output label validity computation, lookforward bridging, feature vs label binding
-  constraints, drift-aware validation of extension periods, purged temporal cross-validation
-  with embargo, and Option B (companion model) vs Option C (extended training with feature flag)
-  architecture decisions.
-author: Claude Code
-version: 2.1.0
-date: 2026-03-24
+description: >
+  Works out how many usable training months each model output really has once its labels have had
+  time to arrive, and whether older data can safely be added. Use when the user asks "can we train
+  on more data?", "how far back can we go?", "can we extend the training window?", "our model only
+  has N months of data", "not enough historical data", "how many complete seasonal cycles?",
+  "which data source is the bottleneck for training history?", or about lookforward windows
+  eating into training months. Not for judging whether one field should be added
+  (use ml-feature-evaluator).
+author: wan-huiyan
+version: 3.1.0
+date: 2026-12-23
 ---
 
 # ML Training Window Assessor
@@ -33,7 +20,7 @@ a new data source or removing a data dependency bottleneck.
 
 ## Problem
 
-Multi-output temporal models (e.g., per-term enrollment prediction) often have training
+Multi-output temporal models (e.g., upgrade, renewal and cancellation predictions) often have training
 windows that are shorter than they appear. A nominal date range of "10 months" may actually
 be 3 months for one output and 9 months for another, due to dynamic lookforward windows
 and label validity constraints. This leads to:
@@ -45,28 +32,44 @@ and label validity constraints. This leads to:
 ## Context / Trigger Conditions
 
 Use this skill when:
+- The user asks "can we train on more data?", "how far back can we go?" or "can we extend the training window?"
 - The user says the model "only has X months of training data"
 - Training data is bottlenecked by one data source (e.g., behavioral events start recently)
 - A multi-output model has per-output lookforward windows of different lengths
 - The user asks about using CRM/static features to train on older data
 - Seasonal patterns exist but training doesn't cover full cycles
+- Someone wants to train on pre-launch data by dropping behavioral features
+- The user wants to include older records or historical data by adding a new data source
+- Lookforward windows eat into the effective training months
+- There is "barely any training data", or one output has much less data than the others
+- "Should we add older data from before the tracking pixel was installed?" or "from before [system] was set up?"
 
 ## Solution
 
 ### Step 1: Compute Per-Output Valid Training Months
 
-The effective training window is NOT `end_date - start_date`. For each output:
+The effective training window is NOT `end_date - start_date`. A monthly target date `d` counts for
+an output only when its whole label window was observed:
 
 ```
-valid_end_date[output] = max target_date WHERE target_date + lookforward[output] <= data_available_through
-valid_months[output] = valid_end_date[output] - start_date
+d >= start_date
+d >= labels_recorded_from            (or the date labels were backfilled to)
+d + lookforward[output] <= data_available_through
+valid_months[output] = number of first-of-month dates d that satisfy all three
 ```
 
-Where `lookforward[output]` is the maximum days needed for the label to materialize for
-that output. In dynamic lookforward systems, this varies by output and by target_date.
+Where `lookforward[output]` is the number of days needed for the label to materialize. With one
+data cut-off, the longest lookforward ends earliest. If lookforward changes with the target date,
+pass the longest value, or compute a label end date per row and apply the same rule.
 
-**Key insight:** Outputs with earlier "next cycle starts" (e.g., Summer starting in May)
-run out of valid labels sooner than outputs with later starts (e.g., Spring starting in January).
+Run the script that ships with this skill rather than doing the date arithmetic by hand:
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/scripts/valid_months.py" \
+  --start 2025-01-01 --extended-start 2023-01-01 \
+  --labels-from 2023-01-01 --data-through 2025-12-31 \
+  --output upgrade=90 --output renew=180 --output cancel=270
+```
 
 Always report per-output figures, never a single aggregate.
 
@@ -82,24 +85,23 @@ Check BOTH sides:
    - Query: `SELECT DATE_TRUNC(label_date, MONTH), COUNT(*) GROUP BY 1 ORDER BY 1`
    - Labels may be sparse initially — check if volume is enough to learn from
 
-The earliest valid target_date = `max(feature_start, label_start)`, adjusted for
-lookback windows (features) and lookforward windows (labels).
+The earliest valid target_date = `max(feature_start + lookback, label_start)`, where
+`label_start` is the date outcome recording began or was backfilled to.
 
 **Either side can be the bottleneck:**
 - Current model may be feature-bound (e.g., behavioral events start recently)
 - Extended model may be label-bound (e.g., CRM features go back years but labels don't)
 
-### Step 3: Check if Lookforward Bridges the Gap
+### Step 3: Check That Lookforward Does Not Reach Into Unrecorded Time
 
-A target_date doesn't need labels ON that exact date — it needs labels within its
-lookforward window.
+It is tempting to say a lookforward window "bridges" a gap: a `target_date` before labels begin,
+whose window ends after they begin. **Do not count it.** Outcomes that happened before recording
+started are missing, so those rows look like negatives when they were not.
 
-Example: `target_date = 2024-01-01` with 9-month lookforward:
-- Label window = Jan 1 to Sep 28, 2024
-- If labels start March 2024, this target_date is VALID (lookforward reaches past March)
-
-This means the earliest valid target_date can be BEFORE the first label date, as long
-as the lookforward window reaches into the period where labels exist.
+Example: labels are recorded from 2024-03-01, `target_date = 2024-01-01`, lookforward 270 days.
+The window runs to 2024-09-27, but January and February outcomes were never written. The date is
+valid only if those outcomes were backfilled, which you confirm by counting label events in the
+gap and comparing with the same months a year later.
 
 ### Step 4: Quantify the Extension Benefit
 
@@ -112,16 +114,17 @@ For each output, compute:
 | Label volume in extension period | - | K | new data |
 
 The most compelling argument is usually **complete seasonal cycles gained** — going from
-0 to 1 complete Summer cycle is more valuable than going from 5 to 6 months of Spring data.
+0 to 1 complete annual cycle for one output is more valuable than one more month for another.
 
 ### Step 5: Drift-Aware Feature Validation in Extension Period
 
 Run three checks before accepting extension data. See `references/drift-validation.md`
-for code, SQL queries, and implementation details.
+for code, SQL queries, and implementation details. Compute PSI with
+`scripts/psi.py` (bins come from the current period, with open ends).
 
 **5a: PSI per feature.** Compute Population Stability Index between extension and current
 periods. Thresholds: <0.10 safe, 0.10-0.25 caution, >0.25 investigate. If >20% of features
-exceed 0.25, the bang-bang heuristic (Step 6) applies.
+exceed 0.25, treat it as evidence against extending (Step 6).
 
 **5b: Label distribution stability.** Check positive rate per quarter per output. Shift
 >5pp warrants investigation. If correlated with seasonal patterns → expected. If not → halt
@@ -138,7 +141,7 @@ embargo = max(lookforward) across all outputs. See `references/drift-validation.
 implementation with `timeseriescv` or manual purge logic.
 
 Run twice: (1) current window baseline, (2) extended window. If AUC degrades >0.01 on
-recent test folds, the extension is hurting — apply bang-bang heuristic.
+recent test folds, the extension is hurting.
 
 ### Step 6: Choose Architecture (Drift-Informed)
 
@@ -163,9 +166,8 @@ IF Step 5a shows <20% of features with PSI > 0.25
 
 ELIF Step 5a shows >50% of features with PSI > 0.25
    OR Step 5c shows multiple relationship flips:
-   → BANG-BANG: Do NOT partially extend.
-     Either use Option B (companion model on stable features only)
-     or do not extend at all.
+   → Treat Option A as unsafe until shown otherwise. Score Option B (companion model on
+     stable features) and "do not extend" on the same purged folds and keep the better one.
 
 ELSE (moderate drift, 20-50% features shifted):
    → Option A with feature selection:
@@ -173,9 +175,8 @@ ELSE (moderate drift, 20-50% features shifted):
      Keep them as NaN (XGBoost handles natively).
 ```
 
-**Bang-bang insight:** Under significant concept drift, the optimal policy is binary —
-use all data from a period or none. Partial windows add noise without signal.
-(arXiv:2512.12816)
+Whatever the branch, the purged walk-forward comparison in Step 5.5 decides. These thresholds
+only say what to try first.
 
 ## Implementation Pitfalls
 
@@ -241,42 +242,20 @@ After computing per-output training windows:
 
 ## Example
 
-**Scenario:** Enrollment propensity model with 3 term outputs (Fall, Spring/Winter, Summer).
-Behavioral features start Aug 2024. Dynamic lookforward per term.
+A made-up subscription product with three outputs. Product usage tracking starts 2025-01-01. CRM
+fields and outcome labels go back to 2023-01-01. Data is complete through 2025-12-31. This table
+is the output of the command in Step 1:
 
-**Step 1 result:**
-| Term | Lookforward | Valid Through | Training Months |
-|------|-------------|---------------|-----------------|
-| Summer | ~120 days | Jun 1, 2025 | 3.3 months |
-| Fall | ~180 days | Jul 27, 2025 | 5.2 months |
-| Spring | ~270 days | Nov 30, 2025 | 9.4 months |
+| Output | Lookforward (days) | Last usable target date | Months from 2025-01-01 | Months from 2023-01-01 | Gain |
+| --- | --- | --- | --- | --- | --- |
+| upgrade | 90 | 2025-10-01 | 10 | 34 | +24 |
+| renew | 180 | 2025-07-01 | 7 | 31 | +24 |
+| cancel | 270 | 2025-04-01 | 4 | 28 | +24 |
 
-The "~10 months" claim was only true for Spring. Summer had just 3.3 months.
-
-**Step 2 result:** CRM features go back to 2023, but enrollment labels start March 2024.
-Labels are the binding constraint for the extension (not features).
-
-**Step 3 result:** target_date=2024-01-01 with 9-month lookforward reaches Sep 2024 —
-well past when labels begin. Valid.
-
-**Step 4 result:** Extension adds +14 months per term. Summer goes from 3.3 to 17.3 months
-(5.2x), gaining its first complete enrollment cycle.
-
-**Step 5 result:** PSI computed for 45 CRM features between extension and current period.
-3 features (6.7%) show PSI > 0.25 (application_stage codes changed). Remaining 93% stable.
-Feature-outcome AUC consistent across periods. → Safe to extend.
-
-**Step 5.5 result:** Purged walk-forward CV (embargo=270 days, 5 splits):
-| Term | Current AUC | Extended AUC | Delta |
-|------|-------------|--------------|-------|
-| Summer | 0.71 | 0.76 | +0.05 |
-| Fall | 0.74 | 0.75 | +0.01 |
-| Spring | 0.78 | 0.78 | +0.00 |
-
-Extension helps Summer (more seasonal data), neutral for others. No degradation. → Proceed.
-
-**Step 6 result:** Low drift (<20% features affected) + no AUC degradation → Option A
-(single model, extended window, NaN for missing behavioral features).
+On paper the current window is 12 months. The cancellation output has 4, and none of the three has
+a full year. Starting in 2023 gives each output at least two full years. The dates say the
+extension is possible, not that it is safe: run Steps 5 and 5.5 on the real data before changing
+`start_date`.
 
 ## Input / Output Contract
 
@@ -305,7 +284,7 @@ Extension helps Summer (more seasonal data), neutral for others. No degradation.
 
 **Safety:** This skill is safe to re-run multiple times. Running the assessment again with updated dates produces updated results with no side-effects. The analysis is read-only and does not modify any training pipeline or data.
 
-**Dependencies:** Depends on Python with `numpy`, `pandas`, `sklearn` for drift analysis code snippets. The `timeseriescv` package is recommended for purged CV but manual implementation is provided as a fallback. Alternatively, `mlfinlab` provides equivalent CPCV functionality.
+**Dependencies:** Depends on Python with `numpy`, `pandas`, `sklearn` for drift analysis code snippets (`scripts/valid_months.py` and `scripts/psi.py` need only the standard library). The `timeseriescv` package is recommended for purged CV but manual implementation is provided as a fallback. Alternatively, `mlfinlab` provides equivalent CPCV functionality.
 
 **Scope:** This skill is scoped to training window extension decisions only. It is out of scope for feature engineering, model selection, hyperparameter tuning, deployment, or serving pipeline changes.
 
@@ -313,13 +292,13 @@ Extension helps Summer (more seasonal data), neutral for others. No degradation.
 
 ## Notes
 
-- This skill complements `ml-feature-evaluator` — that skill asks "should we add feature X?",
+- This skill complements `ml-feature-evaluator` — that skill asks "was this feature known at prediction time?",
   this one asks "can we extend the training window?"
 - The per-output computation is critical for multi-output models. Single-output models
   can use a simpler calculation but should still check label validity.
 - `data_available_through` is a moving target — as more time passes, the valid window
   for each output extends. Recompute periodically.
-- See also: `ml-feature-evaluator` for the 6-query diagnostic pattern when evaluating
+- See also: `ml-feature-evaluator` for the value diagnostic when evaluating
   the features available in the extension period.
 
 ## References

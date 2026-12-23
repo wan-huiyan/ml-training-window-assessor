@@ -1,62 +1,41 @@
+> **Retired.** This skill now lives in
+> [ml-feature-evaluator](https://github.com/wan-huiyan/ml-feature-evaluator) as a second plugin:
+> `/plugin marketplace add wan-huiyan/ml-feature-evaluator`, then
+> `/plugin install ml-training-window-assessor@wan-huiyan-ml-feature-evaluator`.
+
 # ML Training Window Assessor
 [![GitHub release](https://img.shields.io/github/v/release/wan-huiyan/ml-training-window-assessor)](https://github.com/wan-huiyan/ml-training-window-assessor/releases) [![Claude Code](https://img.shields.io/badge/Claude_Code-skill-orange)](https://claude.com/claude-code) [![license](https://img.shields.io/github/license/wan-huiyan/ml-training-window-assessor)](LICENSE) [![last commit](https://img.shields.io/github/last-commit/wan-huiyan/ml-training-window-assessor)](https://github.com/wan-huiyan/ml-training-window-assessor/commits)
 
 A [Claude Code](https://claude.com/claude-code) skill that answers "can we train on more data?" with a structured, drift-aware diagnostic — before you extend your training window and silently degrade your model.
 
-![Steps 1-4: Training window assessment](docs/demo-diagnostic-1.png)
-*Per-output training window computation, binding constraint identification, and +31 month extension benefit for a SaaS churn model.*
-
-<details>
-<summary>See drift validation, XGBoost routing, and architecture decision</summary>
-
-![Step 5: PSI drift validation, label stability, feature-outcome AUC](docs/demo-diagnostic-2.png)
-
-*PSI-based drift validation with color-coded bars, label distribution stability, and feature-outcome AUC stability across years.*
-
-![Step 6: Decision heuristic, XGBoost sparsity-aware routing, .fillna(0) pitfall, verdict](docs/demo-diagnostic-3.png)
-
-*Drift-informed architecture decision, XGBoost NaN routing diagram, critical .fillna(0) pitfall, and final EXTEND verdict.*
-</details>
-
 ## Quick Start
 
 ```
-You: Our churn model only has 4 months of training data. Can we go back further
+You: Our churn model only has a few months of training data. Can we go back further
      using CRM data even though product usage tracking only started recently?
-
-Claude: Let me assess the training window extension...
-
-        Step 1: Per-output valid months — annual churn has only 4.1 months (not 15)
-        Step 2: Binding constraint is FEATURES (Mixpanel starts Nov 2024)
-        Step 3: Lookforward bridges the gap — CRM + labels available from 2022
-        Step 4: Extension adds +31 months per output
-        Step 5: PSI drift check — 5.3% features above threshold (SAFE)
-        Step 6: → OPTION A: Extend with NaN for missing product usage features
-
-        VERDICT: Extend start_date from 2024-11-01 → 2022-04-01
 ```
+
+The skill computes usable months per output with `scripts/valid_months.py`, then checks drift
+before recommending a longer window.
 
 ## Installation
 
-### Claude Code (recommended)
-```bash
-/plugin marketplace add wan-huiyan/ml-training-window-assessor
-/plugin install ml-training-window-assessor@wan-huiyan-ml-training-window-assessor
+This repo is retired. Install from
+[ml-feature-evaluator](https://github.com/wan-huiyan/ml-feature-evaluator), one command at a time:
+
+```
+/plugin marketplace add wan-huiyan/ml-feature-evaluator
 ```
 
-Or clone directly:
-```bash
-git clone https://github.com/wan-huiyan/ml-training-window-assessor.git ~/.claude/skills/ml-training-window-assessor
+```
+/plugin install ml-training-window-assessor@wan-huiyan-ml-feature-evaluator
 ```
 
-### Cursor
-```bash
-# Per-project rule (most reliable)
-mkdir -p .cursor/rules
-# Create .cursor/rules/ml-training-window-assessor.mdc with SKILL.md content + alwaysApply: true
+Or copy the skill folder:
 
-# Or global install
-git clone https://github.com/wan-huiyan/ml-training-window-assessor.git ~/.cursor/skills/ml-training-window-assessor
+```bash
+git clone --depth 1 https://github.com/wan-huiyan/ml-feature-evaluator.git /tmp/ml-feature-evaluator
+mkdir -p ~/.claude/skills && cp -R /tmp/ml-feature-evaluator/plugins/ml-training-window-assessor ~/.claude/skills/ml-training-window-assessor
 ```
 
 ## The Problem
@@ -74,7 +53,7 @@ Multi-output temporal models often have training windows that are shorter than t
 |------|-------------|
 | 1. Per-Output Months | Compute valid training months per output (not just `end - start`) |
 | 2. Binding Constraint | Identify whether features or labels are the bottleneck |
-| 3. Lookforward Bridging | Check if lookforward windows reach past data gaps |
+| 3. Unrecorded outcomes | Make sure no label window starts before outcomes were recorded |
 | 4. Quantify Benefit | Per-output gains in months, seasonal cycles, label volume |
 | 5. Drift Validation | PSI, label stability, feature-outcome AUC across periods |
 | 5.5. Purged CV | Temporal cross-validation with embargo matching lookforward |
@@ -86,8 +65,8 @@ Multi-output temporal models often have training windows that are shorter than t
 
 - **Training window illusion.** You think you have 10 months of data, but one output actually has 3 months due to dynamic lookforward windows eating into the valid range. The skill computes valid months *per output*, not just `end_date - start_date`.
 - **Wrong binding constraint.** Teams assume labels limit how far back they can train, when often it's a *feature source* (e.g., product analytics started 6 months ago). Identifying the real bottleneck unlocks different extension strategies.
-- **Missed lookforward bridging.** When a new data source starts at month N, lookforward windows can reach *past* that boundary — meaning labels are valid earlier than the feature start date. This non-obvious interaction often adds months of usable training data.
-- **Silent drift from naive extension.** Adding 2 years of older data without drift validation can degrade the model. The skill runs PSI checks across periods and recommends bang-bang (all-or-nothing) inclusion based on drift severity.
+- **Label windows over unrecorded time.** A target date before outcome recording began looks usable because its window ends later, but the early outcomes are missing and read as negatives.
+- **Silent drift from naive extension.** Adding older data without drift validation can degrade the model. The skill runs PSI checks across periods and compares the options on purged temporal folds.
 
 ### Implementation pitfalls (these save hours)
 
@@ -118,7 +97,6 @@ Thresholds in **bold** are grounded in published sources. Thresholds in *italic*
 | Feature-outcome AUC | *Stable across years (no direction flips)* | Heuristic |
 | Label positive rate | *<5pp shift between periods* | Heuristic |
 | Purged CV AUC delta | **p<0.05** (DeLong or bootstrap) | [DeLong et al. (1988)](https://pubmed.ncbi.nlm.nih.gov/3203132/) |
-| Bang-bang decision | **All or none from drifted period** | [arXiv:2512.12816](https://arxiv.org/abs/2512.12816) (optimal under DMRL) |
 </details>
 
 <details>
@@ -128,7 +106,7 @@ The skill verifies before delivering a verdict:
 
 - Per-output valid training months computed (not aggregate)
 - Binding constraint identified (features vs labels)
-- Lookforward bridging checked for earliest valid target_date
+- Earliest valid target_date checked against the date outcomes were first recorded
 - Extension benefit quantified per output with seasonal cycle count
 - PSI computed for all features between extension and current periods
 - Label distribution stability verified across periods
@@ -149,7 +127,6 @@ The skill verifies before delivering a verdict:
 | [Temporian](https://github.com/google/temporian) | Temporal safety / leakage prevention in feature engineering |
 | [MLFinLab](https://github.com/hudson-and-thames/mlfinlab) | De Prado's Combinatorial Purged CV (CPCV) |
 | [Frouros](https://github.com/IFCA-Advanced-Computing/frouros) | 28 drift detection algorithms (PSI, KS, Chi-squared) |
-| [arXiv:2512.12816](https://arxiv.org/abs/2512.12816) | Bang-bang optimality for training window under concept drift |
 | [Chen & Guestrin (2016)](https://arxiv.org/pdf/1603.02754) | XGBoost sparsity-aware split finding (Algorithm 2) |
 | [De Prado (2018)](https://www.wiley.com/en-us/Advances+in+Financial+Machine+Learning-p-9781119482086) | Purged CV theory |
 </details>
@@ -179,6 +156,7 @@ The skill activates when:
 
 | Version | Changes |
 |---------|---------|
+| 3.1.0 | Retired into ml-feature-evaluator. Fixed the PSI binning, the lookforward step and the valid-months example. Removed the all-or-nothing rule for drifted data and the paper cited for it, which is not about training windows. |
 | 3.0.0 | Progressive disclosure: extract pitfalls + drift code to `references/` (670 → 328 lines). Trigger recall 66.7% → 86.7%. |
 | 2.1.0 | Enrich trigger description, add eval suite, add composability metadata |
 | 2.0.0 | Drift-aware validation (PSI, purged CV), XGBoost NaN routing research, bang-bang optimality, demo screenshots |
